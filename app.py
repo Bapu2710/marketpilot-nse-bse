@@ -21,40 +21,64 @@ st.set_page_config(
     page_title="MarketPilot | NSE + BSE Analyzer",
     page_icon="📈",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 # ------------------------- UI THEME -------------------------
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-:root { --mp-bg:#0b1220; --mp-panel:#111c2f; --mp-line:#24344d; --mp-muted:#91a4bd; --mp-text:#edf4ff; --mp-accent:#6ee7b7; }
+:root { --mp-bg:#f5f7fb; --mp-panel:#ffffff; --mp-line:#e2e8f0; --mp-muted:#64748b; --mp-text:#172033; --mp-accent:#0f9d75; }
 html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
-.stApp { background: radial-gradient(ellipse at 10% 0%, #172944 0%, #0b1220 42%, #080e19 100%); color:var(--mp-text); }
-[data-testid="stSidebar"] { background:#0d1728; border-right:1px solid #24344d; }
-.block-container { padding-top:2rem; padding-bottom:3rem; max-width:1600px; }
-h1,h2,h3 { font-family:'Space Grotesk',sans-serif !important; letter-spacing:-.03em; }
-.hero { padding:1.35rem 1.55rem; border:1px solid #2b405d; border-radius:18px; background:linear-gradient(115deg,rgba(24,48,76,.96),rgba(15,28,47,.92)); margin-bottom:1.2rem; }
-.hero-kicker { color:#6ee7b7; font-size:.76rem; font-weight:700; letter-spacing:.16em; text-transform:uppercase; }
-.hero-title { font-family:'Space Grotesk',sans-serif; font-size:2.15rem; line-height:1.1; font-weight:700; margin:.35rem 0; color:#f3f8ff; }
-.hero-sub { color:#a9bad0; font-size:.95rem; }
-.metric-card { background:linear-gradient(145deg,#14233a,#101b2d); border:1px solid #293e5a; border-radius:15px; padding:1rem 1.05rem; min-height:112px; }
-.metric-label { color:#9eb0c8; font-size:.78rem; font-weight:600; text-transform:uppercase; letter-spacing:.07em; }
-.metric-value { color:#f3f8ff; font-family:'Space Grotesk',sans-serif; font-size:1.65rem; font-weight:700; margin-top:.35rem; }
-.metric-note { color:#91a4bd; font-size:.78rem; margin-top:.15rem; }
-.section-head { font-family:'Space Grotesk',sans-serif; font-size:1.15rem; font-weight:700; margin:.4rem 0 .75rem; }
-div[data-testid="stMetric"] { background:#14233a; border:1px solid #293e5a; border-radius:14px; padding:12px 14px; }
-div[data-testid="stMetricLabel"] p { color:#a9bad0 !important; }
-div[data-testid="stMetricValue"] { color:#f3f8ff !important; }
-div[data-testid="stExpander"] { border:1px solid #293e5a; border-radius:12px; background:rgba(17,28,47,.72); }
-.stButton>button[kind="primary"] { background:linear-gradient(90deg,#10b981,#34d399); color:#062018; border:0; font-weight:700; border-radius:10px; }
-.stButton>button { border-radius:10px; }
-div[data-testid="stDataFrame"] { border:1px solid #293e5a; border-radius:12px; overflow:hidden; }
-.small-muted { color:#91a4bd; font-size:.82rem; }
-.signal-buy { display:inline-block; padding:.25rem .65rem; border-radius:99px; background:#123b31; color:#76efc2; font-size:.78rem; font-weight:700; }
-.signal-watch { display:inline-block; padding:.25rem .65rem; border-radius:99px; background:#40351a; color:#f5d47b; font-size:.78rem; font-weight:700; }
-.signal-avoid { display:inline-block; padding:.25rem .65rem; border-radius:99px; background:#44252d; color:#ff9ca8; font-size:.78rem; font-weight:700; }
-hr { border-color:#24344d !important; }
+.stApp { background:#f5f7fb; color:#172033; }
+[data-testid="stHeader"] { background:rgba(245,247,251,.92); }
+[data-testid="stSidebar"] { background:#fff; border-right:1px solid #e2e8f0; }
+[data-testid="stSidebar"] * { color:#172033; }
+.block-container { padding:1.35rem 1rem 2.25rem; max-width:1600px; }
+h1,h2,h3 { font-family:'Space Grotesk',sans-serif !important; color:#172033; letter-spacing:-.025em; }
+.hero { padding:1.35rem 1.55rem; border:1px solid #dbe5ef; border-radius:18px; background:linear-gradient(115deg,#fff,#edf7f4); margin-bottom:1.2rem; box-shadow:0 5px 18px rgba(15,23,42,.045); }
+.hero-kicker { color:#087f5b; font-size:.76rem; font-weight:700; letter-spacing:.13em; text-transform:uppercase; }
+.hero-title { font-family:'Space Grotesk',sans-serif; font-size:2.15rem; line-height:1.1; font-weight:700; margin:.35rem 0; color:#142033; }
+.hero-sub { color:#526277; font-size:.95rem; }
+.metric-card { background:#fff; border:1px solid #e2e8f0; border-radius:15px; padding:1rem 1.05rem; min-height:108px; box-shadow:0 3px 12px rgba(15,23,42,.035); }
+.metric-label { color:#64748b; font-size:.76rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em; }
+.metric-value { color:#172033; font-family:'Space Grotesk',sans-serif; font-size:1.55rem; font-weight:700; margin-top:.35rem; overflow-wrap:anywhere; }
+.metric-note { color:#64748b; font-size:.78rem; margin-top:.15rem; }
+.section-head { font-family:'Space Grotesk',sans-serif; font-size:1.15rem; font-weight:700; margin:.4rem 0 .75rem; color:#172033; }
+div[data-testid="stMetric"] { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:12px 14px; }
+div[data-testid="stMetricLabel"] p { color:#64748b !important; }
+div[data-testid="stMetricValue"] { color:#172033 !important; }
+div[data-testid="stExpander"] { border:1px solid #e2e8f0; border-radius:12px; background:#fff; }
+.stButton>button[kind="primary"] { background:#0f9d75; color:#fff; border:0; font-weight:700; border-radius:10px; }
+.stButton>button { border-radius:10px; border-color:#cbd5e1; }
+div[data-testid="stDataFrame"] { border:1px solid #e2e8f0; border-radius:12px; overflow:hidden; }
+.small-muted { color:#64748b; font-size:.82rem; }
+.signal-buy { display:inline-block; padding:.25rem .65rem; border-radius:99px; background:#dcfce7; color:#166534; font-size:.78rem; font-weight:700; }
+.signal-watch { display:inline-block; padding:.25rem .65rem; border-radius:99px; background:#fef3c7; color:#92400e; font-size:.78rem; font-weight:700; }
+.signal-avoid { display:inline-block; padding:.25rem .65rem; border-radius:99px; background:#fee2e2; color:#991b1b; font-size:.78rem; font-weight:700; }
+hr { border-color:#e2e8f0 !important; }
+
+@media (max-width:768px) {
+  .block-container { padding:.8rem .65rem 1.5rem; }
+  .hero { padding:1rem; border-radius:14px; }
+  .hero-title { font-size:1.6rem; }
+  .hero-sub { font-size:.86rem; line-height:1.45; }
+  .metric-card { min-height:86px; padding:.8rem; }
+  .metric-value { font-size:1.2rem; }
+  .section-head { font-size:1.05rem; }
+  [data-testid="stHorizontalBlock"] { flex-wrap:wrap !important; gap:.65rem !important; }
+  [data-testid="stHorizontalBlock"] > [data-testid="column"] { min-width:min(100%,145px) !important; flex:1 1 145px !important; }
+  [data-testid="stTabs"] [role="tablist"] { gap:.25rem; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:thin; }
+  [data-testid="stTabs"] button[role="tab"] { white-space:nowrap; padding:.45rem .65rem; }
+  [data-testid="stDataFrame"] { max-width:100%; overflow-x:auto; }
+  [data-testid="stPlotlyChart"] { width:100% !important; }
+}
+@media (max-width:480px) {
+  .hero-title { font-size:1.4rem; }
+  .metric-card { min-height:80px; }
+  .metric-value { font-size:1.08rem; }
+  div[data-testid="stMetric"] { padding:9px 10px; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -232,7 +256,7 @@ def money(value):
 
 def render_score(result):
     score = result["Score"]
-    color = "#6ee7b7" if score >= 8 else "#f5d47b" if score >= 5 else "#ff9ca8"
+    color = "#15803d" if score >= 8 else "#b45309" if score >= 5 else "#b91c1c"
     st.markdown(
         f'<div class="metric-card"><div class="metric-label">Technical score</div>'
         f'<div class="metric-value" style="color:{color}">{score:.1f}<span style="font-size:.95rem;color:#91a4bd"> / 10</span></div>'
@@ -266,10 +290,10 @@ def render_stock_detail(result, key_prefix="detail"):
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA20"], name="EMA 20", line=dict(width=1.5, color="#38bdf8")))
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA50"], name="EMA 50", line=dict(width=1.5, color="#f59e0b")))
     fig.update_layout(
-        template="plotly_dark", height=470, margin=dict(l=10,r=10,t=40,b=10),
+        template="plotly_white", height=420, margin=dict(l=8,r=8,t=40,b=8),
         title=f'{result["Symbol"]} · {result["Mode"]} price action',
-        xaxis_rangeslider_visible=False, paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(9,17,29,.6)", legend=dict(orientation="h", y=1.08),
+        xaxis_rangeslider_visible=False, paper_bgcolor="rgba(255,255,255,0)",
+        plot_bgcolor="rgba(255,255,255,0)", legend=dict(orientation="h", y=1.08),
     )
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{result['Symbol']}")
     with st.expander("View full indicator data"):
