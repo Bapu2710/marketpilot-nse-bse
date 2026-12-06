@@ -289,7 +289,7 @@ def render_stock_detail(result, key_prefix="detail"):
     fig.add_trace(go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="Price"))
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA20"], name="EMA 20", line=dict(width=1.5, color="#38bdf8")))
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA50"], name="EMA 50", line=dict(width=1.5, color="#f59e0b")))
-        fig.update_layout(
+    fig.update_layout(
         template="plotly_white",
         height=470,
         margin=dict(l=10, r=10, t=40, b=10),
