@@ -297,7 +297,8 @@ def render_stock_detail(result, key_prefix="detail"):
     )
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{result['Symbol']}")
     with st.expander("View full indicator data"):
-        st.dataframe(df[["Open","High","Low","Close","Volume","EMA20","EMA50","RSI","MACD","MACD_Signal","ATR"]].tail(30).round(2), use_container_width=True)
+        st.dataframe(df[["Open","High","Low","Close","Volume","EMA20","EMA50","RSI","MACD","MACD_Signal","ATR"]].round(2), use_container_width=True, height=500)
+        st.caption(f"Showing all {len(df)} available candles")
 
 def gemini_commentary(result):
     try:
