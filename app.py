@@ -289,12 +289,28 @@ def render_stock_detail(result, key_prefix="detail"):
     fig.add_trace(go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="Price"))
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA20"], name="EMA 20", line=dict(width=1.5, color="#38bdf8")))
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA50"], name="EMA 50", line=dict(width=1.5, color="#f59e0b")))
-    fig.update_layout(
-        template="plotly_white", height=420, margin=dict(l=8,r=8,t=40,b=8),
+        fig.update_layout(
+        template="plotly_white",
+        height=470,
+        margin=dict(l=10, r=10, t=40, b=10),
         title=f'{result["Symbol"]} · {result["Mode"]} price action',
-        xaxis_rangeslider_visible=False, paper_bgcolor="rgba(255,255,255,0)",
-        plot_bgcolor="rgba(255,255,255,0)", legend=dict(orientation="h", y=1.08),
+        xaxis_rangeslider_visible=False,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0)",
+        legend=dict(orientation="h", y=1.08),
     )
+
+    # Remove overnight and weekend gaps in intraday charts
+    if result["Mode"] == "Intraday":
+        fig.update_xaxes(
+            rangebreaks=[
+                dict(bounds=["sat", "mon"]),  # Hide weekends
+                dict(
+                    bounds=[15.5, 9.25],
+                    pattern="hour"
+                ),  # Hide outside NSE/BSE market hours
+            ]
+        )
     st.plotly_chart(fig, use_container_width=True, key=f"{key_prefix}_{result['Symbol']}")
     with st.expander("View full indicator data"):
         st.dataframe(df[["Open","High","Low","Close","Volume","EMA20","EMA50","RSI","MACD","MACD_Signal","ATR"]].round(2), use_container_width=True, height=500)
