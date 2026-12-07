@@ -317,29 +317,109 @@ def render_stock_detail(result, key_prefix="detail"):
         st.caption(f"Showing all {len(df)} available candles")
 
 
+
 def gemini_commentary(result):
+    """Generate an AI explanation of MarketPilot's technical analysis."""
     try:
-        api_key = str(st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))).strip()
+        api_key = str(
+            st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
+        ).strip()
     except Exception:
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
+
     if not api_key:
-        st.info("Add GEMINI_API_KEY to the project's .env file to enable optional Gemini commentary.")
+        st.error("Gemini API key is missing. Add GEMINI_API_KEY in Streamlit Secrets.")
         return
+
     try:
         from google import genai
+
         client = genai.Client(api_key=api_key)
-        prompt = (
-            "You are explaining a rule-based stock technical analysis. Do not give personalized financial advice "
-            "or claim certainty. Summarize strengths, weaknesses, and risks in concise bullets. "
-            f"Stock: {result['Symbol']} ({result['Ticker']}); price: {result['Price']}; score: {result['Score']}/10; "
-            f"signal: {result['Signal']}; RSI: {result['RSI']}; EMA20: {result['EMA20']}; EMA50: {result['EMA50']}; "
-            f"stop: {result['Stop Loss']}; target: {result['Target']}; market trend: {result['Market Trend']}; "
-            f"score breakdown: {result['Breakdown']}"
+
+        breakdown = result.get("Breakdown", {})
+        breakdown_text = "\n".join(
+            f"- {name}: {points}/{maximum}. {reason}"
+            for name, (points, maximum, reason) in breakdown.items()
         )
-        response = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
-        st.markdown(response.text or "Gemini returned an empty response.")
+
+        prompt = f"""
+You are MarketPilot's stock market analysis assistant.
+
+Analyze the following technical data for educational purposes.
+
+STOCK: {result['Symbol']}
+EXCHANGE TICKER: {result['Ticker']}
+TRADING STYLE: {result['Mode']}
+LATEST PRICE: ₹{result['Price']}
+RSI: {result['RSI']}
+EMA20: ₹{result['EMA20']}
+EMA50: ₹{result['EMA50']}
+VOLUME: {result['Volume']}
+VOLUME RATIO: {result['Volume Ratio']}
+TECHNICAL SCORE: {result['Score']}/10
+APP SIGNAL: {result['Signal']}
+ENTRY REFERENCE: ₹{result['Entry']}
+STOP LOSS REFERENCE: ₹{result['Stop Loss']}
+TARGET REFERENCE: ₹{result['Target']}
+RISK/REWARD: 1:{result['Risk Reward']}
+MARKET TREND: {result['Market Trend']}
+
+SCORE BREAKDOWN:
+{breakdown_text}
+
+Write your report using these sections:
+
+1. EXECUTIVE SUMMARY
+Explain the stock's current technical condition in simple language.
+
+2. TREND ANALYSIS
+Explain EMA20, EMA50 and the overall trend.
+
+3. MOMENTUM ANALYSIS
+Interpret RSI and MACD using only the supplied information.
+
+4. VOLUME ANALYSIS
+Explain whether volume confirms the move.
+
+5. RISK ANALYSIS
+Discuss volatility, stop-loss reference and risk/reward.
+Do not invent additional price levels.
+
+6. BULLISH FACTORS
+List the positive technical signals.
+
+7. BEARISH FACTORS AND WARNINGS
+List weaknesses, risks and conflicting signals.
+
+8. FINAL AI VIEW
+Give a cautious view: Bullish, Bearish or Neutral.
+Explain the evidence and whether further confirmation is needed.
+
+9. BEGINNER EXPLANATION
+Explain the result in easy language.
+
+IMPORTANT RULES:
+- Use only the supplied data.
+- Never invent live prices, news, fundamentals or indicators.
+- Do not guarantee profits.
+- Do not present the analysis as personalized financial advice.
+- Clearly distinguish the app's signal from your independent assessment.
+"""
+
+        with st.spinner("Gemini is analyzing the stock..."):
+            response = client.models.generate_content(
+                model="gemini-3.8-flash",
+                contents=prompt
+            )
+
+        if response.text:
+            st.markdown(response.text)
+        else:
+            st.warning("Gemini returned an empty response.")
+
     except Exception as exc:
-        st.error(f"Gemini request failed: {exc}")
+        st.error(f"Gemini analysis failed: {exc}")
+
 
 # ------------------------- SIDEBAR -------------------------
 st.sidebar.markdown("## ⚙️ Workspace")
