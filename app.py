@@ -316,6 +316,20 @@ def render_stock_detail(result, key_prefix="detail"):
         st.dataframe(df[["Open","High","Low","Close","Volume","EMA20","EMA50","RSI","MACD","MACD_Signal","ATR"]].round(2), use_container_width=True, height=500)
         st.caption(f"Showing all {len(df)} available candles")
 
+    
+    # Gemini AI analysis for each individual stock
+    with st.expander("🤖 Gemini AI Stock Analysis"):
+        st.caption(
+            f"AI-powered analysis for {result['Symbol']} "
+            "using its technical indicators and trading data."
+        )
+
+        if st.button(
+            f"Generate Gemini Analysis — {result['Symbol']}",
+            key=f"gemini_{key_prefix}_{result['Symbol']}"
+        ):
+            gemini_commentary(result)
+
 
 
 def gemini_commentary(result):
