@@ -318,10 +318,11 @@ def render_stock_detail(result, key_prefix="detail"):
 
     
     # Gemini AI analysis for each individual stock
-    with st.expander("🤖 Gemini AI Stock Analysis"):
+
+    with st.expander("🤖 Gemini AI Stock Analysis", expanded=False):
         st.caption(
             f"AI-powered analysis for {result['Symbol']} "
-            "using its technical indicators and trading data."
+            "using its technical indicators."
         )
 
         if st.button(
@@ -329,6 +330,7 @@ def render_stock_detail(result, key_prefix="detail"):
             key=f"gemini_{key_prefix}_{result['Symbol']}"
         ):
             gemini_commentary(result)
+
 
 
 
@@ -624,10 +626,6 @@ with tab_single:
             st.caption(one_result["Market Explanation"])
         with y:
             render_stock_detail(one_result, "single")
-        with st.expander("Optional Gemini commentary", expanded=False):
-            st.caption("AI-generated explanation of the technical data. It can be wrong and is not a trade instruction.")
-            if st.button("Generate Gemini commentary", key="gemini_single"):
-                gemini_commentary(one_result)
     else:
         st.caption("Enter a ticker symbol and select Analyze stock.")
 
