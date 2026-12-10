@@ -5,6 +5,7 @@ import json
 import os
 import re
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -116,6 +117,42 @@ def fetch_index_symbols(index_name: str):
     return list(dict.fromkeys(x for x in values if x and x != "NAN"))
 
 # ----------------------------- DATA --------------------------------
+MARKET_TZ = ZoneInfo("Asia/Kolkata")
+MARKET_CLOSE_HOUR = 15
+MARKET_CLOSE_MINUTE = 30
+
+
+def _india_now():
+    return datetime.now(MARKET_TZ)
+
+
+def _to_india_timestamp(value):
+    ts = pd.Timestamp(value)
+    if ts.tzinfo is None:
+        return ts.tz_localize(MARKET_TZ)
+    return ts.tz_convert(MARKET_TZ)
+
+
+def _remove_incomplete_candles(frame: pd.DataFrame, interval: str) -> pd.DataFrame:
+    """Exclude the currently-forming candle so indicators use completed bars only."""
+    if frame.empty:
+        return frame
+    now = pd.Timestamp(_india_now())
+    idx = pd.DatetimeIndex([_to_india_timestamp(x) for x in frame.index])
+    out = frame.copy()
+    out.index = idx
+    if interval.endswith('m'):
+        minutes = int(interval[:-1])
+        bar_end = out.index + pd.Timedelta(minutes=minutes)
+        out = out.loc[bar_end <= now]
+    elif interval in ('1d', '1wk', '1mo'):
+        # Daily candle for the current trading date is incomplete before the
+        # normal NSE/BSE cash-market close. This deliberately errs on the safe side.
+        if interval == '1d' and now.weekday() < 5 and (now.hour, now.minute) < (15, 35):
+            out = out.loc[out.index.date < now.date()]
+    return out
+
+
 @st.cache_data(ttl=180, show_spinner=False)
 def get_history(ticker: str, period: str, interval: str):
     df = yf.Ticker(ticker).history(
@@ -130,7 +167,92 @@ def get_history(ticker: str, period: str, interval: str):
     required = {"Open", "High", "Low", "Close", "Volume"}
     if not required.issubset(df.columns):
         return pd.DataFrame()
-    return df.dropna(subset=["Open", "High", "Low", "Close"])
+    df = df.dropna(subset=["Open", "High", "Low", "Close"])
+    df = df[~df.index.duplicated(keep='last')].sort_index()
+    # Reject impossible OHLC rows rather than feeding bad candles to indicators.
+    valid = (
+        (df['High'] >= df[['Open', 'Close', 'Low']].max(axis=1))
+        & (df['Low'] <= df[['Open', 'Close', 'High']].min(axis=1))
+        & (df['Volume'].fillna(0) >= 0)
+        & (df['Close'] > 0)
+    )
+    df = df.loc[valid]
+    return _remove_incomplete_candles(df, interval)
+
+
+def market_data_health(df: pd.DataFrame, interval: str) -> dict:
+    """Quality/freshness diagnostics. Yahoo is always labelled unverified, never exchange-live."""
+    if df is None or df.empty:
+        return {
+            'status': 'UNAVAILABLE', 'last_bar': None, 'age_text': 'N/A',
+            'warnings': ['Provider returned no usable candles.'], 'rows': 0,
+        }
+    idx = pd.DatetimeIndex([_to_india_timestamp(x) for x in df.index])
+    last_bar = idx.max()
+    now = pd.Timestamp(_india_now())
+    age = max(0.0, (now - last_bar).total_seconds() / 60.0)
+    if age < 60:
+        age_text = f'{int(age)} minutes ago'
+    elif age < 1440:
+        age_text = f'{age/60:.1f} hours ago'
+    else:
+        age_text = f'{age/1440:.1f} days ago'
+    warnings = []
+    if not idx.is_monotonic_increasing:
+        warnings.append('Timestamps were not in chronological order.')
+    if idx.has_duplicates:
+        warnings.append('Duplicate candle timestamps detected.')
+    if interval.endswith('m'):
+        market_open_now = now.weekday() < 5 and (now.hour, now.minute) >= (9, 15) and (now.hour, now.minute) < (15, 30)
+        stale = market_open_now and age > 40
+        if stale:
+            warnings.append('Latest intraday candle is older than 40 minutes during market hours.')
+    else:
+        # Allow weekends and exchange holidays; flag only a long gap.
+        stale = age > 4 * 24 * 60
+        if stale:
+            warnings.append('Latest daily candle is more than four days old.')
+    if stale:
+        status = 'STALE – DO NOT RELY'
+    else:
+        status = 'DELAYED / UNVERIFIED'
+    warnings.append('Yahoo Finance is not a guaranteed exchange-authorised real-time feed; timestamps indicate the latest returned candle, not a live quote guarantee.')
+    return {
+        'status': status, 'last_bar': (last_bar.strftime('%d-%b-%Y %H:%M IST') if interval.endswith('m') else last_bar.strftime('%d-%b-%Y') + ' (Daily)'),
+        'age_text': age_text, 'warnings': warnings, 'rows': int(len(df)),
+    }
+
+
+def parse_nse_bhavcopy(uploaded_file):
+    """Read common NSE UDiFF and legacy bhavcopy CSV layouts for EOD cross-check only."""
+    try:
+        frame = pd.read_csv(uploaded_file)
+    except Exception as exc:
+        return pd.DataFrame(), f'CSV read failed: {exc}'
+    frame.columns = [str(c).strip() for c in frame.columns]
+    aliases = {
+        'symbol': ['TckrSymb', 'SYMBOL', 'Symbol'],
+        'date': ['TradDt', 'TIMESTAMP', 'Date'],
+        'open': ['OpnPric', 'OPEN', 'Open'],
+        'high': ['HghPric', 'HIGH', 'High'],
+        'low': ['LwPric', 'LOW', 'Low'],
+        'close': ['ClsPric', 'CLOSE', 'Close'],
+        'volume': ['TtlTradgVol', 'TOTTRDQTY', 'TotTrdQty', 'Volume'],
+    }
+    chosen = {}
+    for key, candidates in aliases.items():
+        chosen[key] = next((c for c in candidates if c in frame.columns), None)
+    missing = [k for k, v in chosen.items() if v is None]
+    if missing:
+        return pd.DataFrame(), 'Unsupported bhavcopy layout. Required fields not found: ' + ', '.join(missing)
+    out = pd.DataFrame({k: frame[v] for k, v in chosen.items()})
+    out['symbol'] = out['symbol'].astype(str).str.strip().str.upper()
+    for col in ['open', 'high', 'low', 'close', 'volume']:
+        out[col] = pd.to_numeric(out[col], errors='coerce')
+    out['date'] = pd.to_datetime(out['date'], errors='coerce', dayfirst=True)
+    out = out.dropna(subset=['symbol', 'date', 'open', 'high', 'low', 'close'])
+    out = out[(out['high'] >= out[['open', 'close', 'low']].max(axis=1)) & (out['low'] <= out[['open', 'close', 'high']].min(axis=1))]
+    return out, None
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def get_fundamental_profile(ticker: str):
@@ -372,7 +494,10 @@ def analyze_stock(symbol, exchange, period, interval, mode, market_filter="UNKNO
     try:
         raw = get_history(ticker, period, interval)
         if raw.empty or len(raw) < 60:
-            return None, "Insufficient candles (minimum 60 required)."
+            return None, "Insufficient completed candles (minimum 60 required)."
+        data_health = market_data_health(raw, interval)
+        if data_health["status"].startswith("STALE"):
+            return None, f"Stale market data: last candle {data_health['last_bar']} ({data_health['age_text']}). Stock skipped to avoid analysis on stale data."
         df = add_indicators(raw)
         latest = df.iloc[-1]
         needed = ["EMA20", "EMA50", "RSI", "ATR", "AvgVolume20Prev", "High20Prev", "MACD_Hist", "ADX"]
@@ -448,6 +573,8 @@ def analyze_stock(symbol, exchange, period, interval, mode, market_filter="UNKNO
         }
         return {
             "Symbol": symbol.upper(), "Ticker": ticker, "Price": round(close, 2),
+            "Data Status": data_health["status"], "Last Candle": data_health["last_bar"],
+            "Data Age": data_health["age_text"],
             "RSI": round(rsi, 2), "EMA20": round(ema20, 2), "EMA50": round(ema50, 2),
             "Volume": int(latest["Volume"]), "Volume Ratio": round(vol_ratio, 2),
             "MACD": round(float(latest["MACD"]), 4), "ADX": round(float(latest["ADX"]), 2),
@@ -726,6 +853,11 @@ def render_result(result, prefix):
         f"Market: {result['Market Trend']} · Daily confirmation: {result['Daily Confirmation']} · "
         f"Support: {money(result['Support'])} · Resistance: {money(result['Resistance'])}"
     )
+    status = result.get("Data Status", "DELAYED / UNVERIFIED")
+    if status.startswith("STALE"):
+        st.error(f"Market data: {status} · Last candle: {result.get('Last Candle')} ({result.get('Data Age')}). Do not rely on this analysis until fresh data is available.")
+    else:
+        st.warning(f"Market data: {status} · Last candle: {result.get('Last Candle')} ({result.get('Data Age')}). Yahoo data is not guaranteed real-time exchange data.")
     st.markdown("**Score / indicator checks**")
     st.write(" · ".join(f"**{k}:** {v}" for k, v in result["Breakdown"].items()))
     render_chart(result, prefix)
@@ -767,7 +899,38 @@ except Exception as exc:
     if symbols:
         universe_note += " Using limited fallback Nifty 50 list."
 st.sidebar.caption(universe_note)
-st.sidebar.caption("Yahoo Finance data can be delayed, incomplete or rate-limited.")
+st.sidebar.caption("Primary source: Yahoo Finance (yfinance) · Free research feed, not guaranteed exchange-live.")
+st.sidebar.info("Order APIs are not connected. MarketPilot is analysis-only.")
+with st.sidebar.expander("Market data status & EOD validation"):
+    st.caption("Yahoo Finance candles are checked for missing/invalid OHLC values, duplicate timestamps and incomplete current candles.")
+    status_interval = "15m" if mode == "Intraday" else "1d"
+    status_period = "1mo" if mode == "Intraday" else "1mo"
+    try:
+        status_ticker = "^NSEI" if exchange == "NSE" else "^BSESN"
+        status_frame = get_history(status_ticker, status_period, status_interval)
+        health = market_data_health(status_frame, status_interval)
+        st.metric("Data feed status", health["status"])
+        st.write(f"**Index:** {status_ticker}")
+        st.write(f"**Latest candle:** {health['last_bar'] or 'Unavailable'}")
+        st.write(f"**Age:** {health['age_text']}")
+        for warning in health['warnings']:
+            st.caption("• " + warning)
+    except Exception as data_exc:
+        st.error(f"Data health check failed: {data_exc}")
+    st.markdown("**Optional NSE Bhavcopy (EOD cross-check)**")
+    bhavcopy_file = st.file_uploader("Upload NSE bhavcopy CSV", type=["csv"], key="nse_bhavcopy_upload")
+    if bhavcopy_file is not None:
+        bhavcopy_frame, bhavcopy_error = parse_nse_bhavcopy(bhavcopy_file)
+        if bhavcopy_error:
+            st.error(bhavcopy_error)
+        elif not bhavcopy_frame.empty:
+            st.success(f"Parsed {len(bhavcopy_frame):,} EOD rows · {bhavcopy_frame['date'].max().date()}")
+            selected_bhav = st.text_input("Symbol to cross-check", "RELIANCE", key="bhav_symbol").strip().upper()
+            selected_rows = bhavcopy_frame[bhavcopy_frame['symbol'] == selected_bhav]
+            if not selected_rows.empty:
+                st.dataframe(selected_rows.tail(5), use_container_width=True, hide_index=True)
+            else:
+                st.caption("Selected symbol not present in this uploaded file.")
 auto_telegram = st.sidebar.checkbox("Send Telegram alert for BUY SETUP results", value=False)
 scan_clicked = st.sidebar.button("▶ Run scanner", type="primary", disabled=not symbols, use_container_width=True)
 
@@ -780,8 +943,8 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 st.warning(
-    "આ ટૂલ શૈક્ષણિક વિશ્લેષણ અને સંભવિત સેટઅપ માટે છે. Yahoo Finance ડેટા exchange-live feed નથી. "
-    "આ એપ કોઈ broker order place કરતી નથી. AI score નફાની probability નથી."
+    "આ ટૂલ માત્ર વિશ્લેષણ માટે છે; કોઈ Broker Order Place/Modify/Cancel કરતું નથી. Yahoo Finance ડેટા delayed/unverified હોઈ શકે છે, guaranteed exchange-live feed નથી. "
+    "દરેક શેરનું Last Candle Time અને Data Status તપાસો. AI score નફાની probability નથી."
 )
 
 tab_scan, tab_single, tab_sector, tab_risk, tab_backtest, tab_journal, tab_guide = st.tabs([
@@ -838,7 +1001,7 @@ with tab_scan:
         b.metric("BUY SETUP", int((table["Signal"] == "BUY SETUP").sum()))
         c.metric("WATCH", int((table["Signal"] == "WATCH").sum()))
         d.metric("Average score", f"{table['Score'].mean():.1f}/10")
-        display = ["Symbol", "Price", "Score", "Signal", "RSI", "Volume Ratio", "Entry", "Stop Loss", "Target 1", "Target 2", "Risk Reward", "Daily Confirmation"]
+        display = ["Symbol", "Price", "Score", "Signal", "Data Status", "Last Candle", "Data Age", "RSI", "Volume Ratio", "Entry", "Stop Loss", "Target 1", "Target 2", "Risk Reward", "Daily Confirmation"]
         st.dataframe(shown[display], use_container_width=True, hide_index=True)
         st.download_button(
             "Download scan results CSV",
@@ -1077,10 +1240,13 @@ with tab_guide:
 - **Sector Strength:** average 1-month/3-month returns and positive-stock breadth by provider sector classification for a configurable sample of the selected universe. It is not a substitute for official NSE sector-index data.
 
 **Market data source: important distinction**
-- Current default connector is Yahoo Finance via `yfinance`. It is suitable for research/prototyping, but data can be delayed, incomplete, rate-limited or unavailable. It is not guaranteed exchange-live data and should not be used for live order decisions.
-- For broker-authenticated real-time data, select a broker API and obtain its API access/subscription: **Zerodha Kite Connect** provides WebSocket quotes; **Upstox Market Data Feed V3** provides real-time WebSocket updates; **DhanHQ** provides live WebSocket feeds and historical/intraday APIs. Confirm current plan, exchange segment permissions, market-data terms, rate limits and charges with the provider before implementation.
+- Current free primary connector is Yahoo Finance via `yfinance`; no Zerodha/Upstox/Dhan API credentials are required. Data may be delayed, incomplete, rate-limited or unavailable. It is NOT guaranteed exchange-live data.
+- Data validation checks required OHLCV fields, invalid OHLC relationships, duplicate timestamps, chronological ordering and candle freshness. The currently-forming 15-minute candle is excluded; the current daily candle is excluded before the normal 15:30 IST cash-market close.
+- The dashboard labels Yahoo data as `DELAYED / UNVERIFIED` and flags stale feeds. The last returned candle timestamp and age are shown. A status label does not certify exchange latency or accuracy.
+- Optional NSE Bhavcopy CSV upload supports common UDiFF and legacy column layouts for end-of-day reference/cross-check only. It is not an automatic real-time feed and is not silently substituted into intraday analysis.
+- For broker-authenticated real-time data, a broker API/subscription may be required: **Zerodha Kite Connect**, **Upstox Market Data Feed V3** or **DhanHQ**. This version does not connect to any broker API. Confirm current plan, exchange segment permissions, market-data terms, rate limits and charges directly with the provider before any future implementation.
 - For direct exchange-grade feeds, NSE Data & Analytics offers paid real-time products (Level 1/2/3/tick-by-tick) and delayed snapshot products. This is a commercial data-vendor route, not a free public API.
-- Broker live-feed adapters, OAuth/login token renewal and live candle aggregation are **not connected in this build**. API keys alone are not enough; secure login/token flow and provider instrument-token mapping are also required. Do not put API secrets in source code or share them.
+- Broker live-feed adapters, OAuth/login token renewal and tick-to-candle aggregation are **not connected and are not required for this analysis-only free-data build**. If guaranteed real-time data is later required, a licensed broker/exchange feed may be needed; confirm current pricing, terms and latency with the provider.
 
 **Still not implemented / further engineering required**
 - Broker API live-feed integration (Kite/Upstox/Dhan), token renewal, tick-to-OHLC candle builder, exchange timestamps and stale-feed guard.
@@ -1091,6 +1257,7 @@ with tab_guide:
 
 **Calculation and data limitations**
 - Yahoo Finance company fundamentals can be missing, stale or inconsistently reported. Check annual reports, exchange filings and audited financial statements before relying on them.
+- Yahoo Finance may provide delayed or irregular intraday candles. Do not treat `DELAYED / UNVERIFIED` as a live-data confirmation; stale status should stop use of that analysis until refreshed.
 - Daily VWAP is a typical-price/volume proxy; intraday VWAP is session-reset.
 - Sector strength is computed from the sampled universe; if only 40 stocks are selected, the result may not represent the full sector.
 - Backtest excludes brokerage, STT, GST, exchange charges, slippage and market impact. Historical results do not predict future returns.
