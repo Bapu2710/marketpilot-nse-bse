@@ -132,6 +132,101 @@ def get_history(ticker: str, period: str, interval: str):
         return pd.DataFrame()
     return df.dropna(subset=["Open", "High", "Low", "Close"])
 
+@st.cache_data(ttl=21600, show_spinner=False)
+def get_fundamental_profile(ticker: str):
+    """Yahoo Finance company profile/fundamental snapshot; fields may be missing or stale."""
+    try:
+        info = yf.Ticker(ticker).get_info()
+        if not isinstance(info, dict):
+            return {}
+        fields = [
+            "shortName", "sector", "industry", "marketCap", "trailingPE", "forwardPE",
+            "priceToBook", "returnOnEquity", "profitMargins", "revenueGrowth",
+            "earningsGrowth", "debtToEquity", "currentRatio", "dividendYield",
+            "freeCashflow", "totalRevenue", "totalDebt", "totalCash", "bookValue",
+        ]
+        return {k: info.get(k) for k in fields if info.get(k) is not None}
+    except Exception:
+        return {}
+
+def fundamental_assessment(ticker: str):
+    info = get_fundamental_profile(ticker)
+    if not info:
+        return {"Available": False, "Profile": {}, "Score": None, "Rating": "Unavailable", "Notes": ["Fundamental profile was not returned by the data provider."]}
+    score, max_score, notes = 0.0, 5.0, []
+    roe = info.get("returnOnEquity")
+    margin = info.get("profitMargins")
+    rev = info.get("revenueGrowth")
+    earn = info.get("earningsGrowth")
+    debt = info.get("debtToEquity")
+    current = info.get("currentRatio")
+    pe = info.get("trailingPE")
+    if roe is not None:
+        score += 1 if roe >= 0.15 else 0.5 if roe >= 0.08 else 0
+        notes.append(f"ROE: {roe*100:.1f}%")
+    else: max_score -= 1
+    if margin is not None:
+        score += 1 if margin >= 0.12 else 0.5 if margin > 0 else 0
+        notes.append(f"Profit margin: {margin*100:.1f}%")
+    else: max_score -= 1
+    if rev is not None and earn is not None:
+        score += 1 if rev > 0 and earn > 0 else 0.5 if rev > 0 or earn > 0 else 0
+        notes.append(f"Revenue growth: {rev*100:.1f}% · Earnings growth: {earn*100:.1f}%")
+    else: max_score -= 1
+    if debt is not None:
+        score += 1 if debt <= 50 else 0.5 if debt <= 100 else 0
+        notes.append(f"Debt/equity: {debt:.1f}")
+    else: max_score -= 1
+    if current is not None:
+        score += 1 if current >= 1.5 else 0.5 if current >= 1 else 0
+        notes.append(f"Current ratio: {current:.2f}")
+    else: max_score -= 1
+    if pe is not None:
+        notes.append(f"Trailing P/E: {pe:.1f} (compare only with sector peers)")
+    rating = "Strong" if max_score and score/max_score >= .75 else "Moderate" if max_score and score/max_score >= .45 else "Weak/Review"
+    return {"Available": True, "Profile": info, "Score": round(score/max_score*10, 1) if max_score else None, "Rating": rating, "Notes": notes}
+
+def sector_strength_analysis(symbols, exchange: str, limit: int = 60):
+    """Relative sector momentum from the selected universe; based on available Yahoo history."""
+    suffix = ".NS" if exchange == "NSE" else ".BO"
+    rows = []
+    for symbol in symbols[:limit]:
+        ticker = symbol if symbol.endswith((".NS", ".BO")) else symbol + suffix
+        profile = get_fundamental_profile(ticker)
+        sector = profile.get("sector") or "Unclassified"
+        hist = get_history(ticker, "6mo", "1d")
+        if hist.empty or len(hist) < 22:
+            continue
+        close = hist["Close"].dropna()
+        if len(close) < 22:
+            continue
+        ret_1m = (float(close.iloc[-1]) / float(close.iloc[-22]) - 1) * 100
+        ret_3m = (float(close.iloc[-1]) / float(close.iloc[-min(64, len(close))]) - 1) * 100 if len(close) >= 64 else np.nan
+        rows.append({"Symbol": symbol, "Sector": sector, "1M Return %": ret_1m, "3M Return %": ret_3m})
+    if not rows:
+        return pd.DataFrame(), pd.DataFrame()
+    stocks = pd.DataFrame(rows)
+    sectors = stocks.groupby("Sector", dropna=False).agg(
+        Stocks=("Symbol", "count"),
+        Average_1M_Return_pct=("1M Return %", "mean"),
+        Average_3M_Return_pct=("3M Return %", "mean"),
+        Positive_Stocks=("1M Return %", lambda x: int((x > 0).sum())),
+    ).reset_index().rename(columns={
+        "Average_1M_Return_pct": "Average 1M Return %",
+        "Average_3M_Return_pct": "Average 3M Return %",
+        "Positive_Stocks": "Positive Stocks",
+    })
+    sectors["Breadth %"] = (sectors["Positive Stocks"] / sectors["Stocks"] * 100).round(1)
+    benchmark_ticker = "^NSEI" if exchange == "NSE" else "^BSESN"
+    benchmark = get_history(benchmark_ticker, "6mo", "1d")
+    if not benchmark.empty and len(benchmark) >= 22:
+        bclose = benchmark["Close"].dropna()
+        bench_1m = (float(bclose.iloc[-1]) / float(bclose.iloc[-22]) - 1) * 100
+        bench_3m = (float(bclose.iloc[-1]) / float(bclose.iloc[-64]) - 1) * 100 if len(bclose) >= 64 else np.nan
+        sectors["1M vs Index %"] = sectors["Average 1M Return %"] - bench_1m
+        sectors["3M vs Index %"] = sectors["Average 3M Return %"] - bench_3m
+    return sectors.sort_values("Average 1M Return %", ascending=False), stocks
+
 def calculate_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     delta = close.diff()
     gain = delta.clip(lower=0)
@@ -689,9 +784,9 @@ st.warning(
     "આ એપ કોઈ broker order place કરતી નથી. AI score નફાની probability નથી."
 )
 
-tab_scan, tab_single, tab_risk, tab_backtest, tab_journal, tab_guide = st.tabs([
-    "📊 Market Scanner", "🔎 Single Stock + AI", "🧮 Risk Calculator",
-    "🧪 Backtesting", "📒 Trading Journal", "ℹ️ Guide & Setup",
+tab_scan, tab_single, tab_sector, tab_risk, tab_backtest, tab_journal, tab_guide = st.tabs([
+    "📊 Market Scanner", "🔎 Single Stock + AI", "🏭 Sector Strength",
+    "🧮 Risk Calculator", "🧪 Backtesting", "📒 Trading Journal", "ℹ️ Guide & Setup",
 ])
 
 # ----------------------------- SCANNER ----------------------------
@@ -795,6 +890,31 @@ with tab_single:
     one = st.session_state.get("single_result")
     if one:
         render_result(one, "single")
+        st.markdown("### Fundamental analysis snapshot")
+        with st.spinner("Loading available company fundamentals…"):
+            fundamental = fundamental_assessment(one["Ticker"])
+        if fundamental["Available"]:
+            fp = fundamental["Profile"]
+            f1, f2, f3, f4 = st.columns(4)
+            f1.metric("Fundamental score", f"{fundamental['Score']}/10" if fundamental["Score"] is not None else "N/A")
+            f2.metric("Assessment", fundamental["Rating"])
+            f3.metric("Sector", str(fp.get("sector", "N/A")))
+            f4.metric("Industry", str(fp.get("industry", "N/A")))
+            def fmt_pct(v): return f"{v*100:.1f}%" if isinstance(v, (int, float)) else "N/A"
+            def fmt_num(v): return f"{v:,.2f}" if isinstance(v, (int, float)) else "N/A"
+            fundamentals_view = pd.DataFrame([
+                ["ROE", fmt_pct(fp.get("returnOnEquity"))], ["Profit margin", fmt_pct(fp.get("profitMargins"))],
+                ["Revenue growth", fmt_pct(fp.get("revenueGrowth"))], ["Earnings growth", fmt_pct(fp.get("earningsGrowth"))],
+                ["Debt / Equity", fmt_num(fp.get("debtToEquity"))], ["Current ratio", fmt_num(fp.get("currentRatio"))],
+                ["Trailing P/E", fmt_num(fp.get("trailingPE"))], ["Forward P/E", fmt_num(fp.get("forwardPE"))],
+                ["Price / Book", fmt_num(fp.get("priceToBook"))], ["Dividend yield", fmt_pct(fp.get("dividendYield"))],
+                ["Market cap (provider currency)", fmt_num(fp.get("marketCap"))],
+            ], columns=["Metric", "Value"])
+            st.dataframe(fundamentals_view, use_container_width=True, hide_index=True)
+            st.caption("આ score screening માટેના સામાન્ય financial ratios પર આધારિત છે; valuation sector peers સામે તપાસવી. Data Yahoo Finance provider profile પરથી છે અને મોડું/અપૂર્ણ હોઈ શકે છે.")
+            for note in fundamental["Notes"]: st.write(f"- {note}")
+        else:
+            st.info("આ શેર માટે પૂરતી fundamental માહિતી ઉપલબ્ધ નથી.")
         news = st.session_state.get("single_news", [])
         sentiment, sent_score, sent_note = news_sentiment(news)
         st.markdown("### Recent news and headline sentiment")
@@ -827,6 +947,26 @@ with tab_single:
         if st.session_state.get("single_ai"):
             st.markdown("### Gemini AI report")
             st.markdown(st.session_state.single_ai)
+
+# ----------------------------- SECTOR STRENGTH --------------------
+with tab_sector:
+    st.subheader("Sector strength and relative momentum")
+    st.caption("Selected universeના શેરોના સરેરાશ 1-month / 3-month returns અને market breadth પરથી sector ranking. આ official NSE sector index return નથી.")
+    sector_limit = st.slider("Maximum stocks to evaluate (API load control)", 10, 100, 40, 10)
+    if st.button("Calculate sector strength", type="primary", key="sector_strength_run"):
+        with st.spinner("Fetching company sectors and historical prices…"):
+            sector_table, stock_sector_table = sector_strength_analysis(symbols, exchange, sector_limit)
+        st.session_state.sector_strength_table = sector_table
+        st.session_state.stock_sector_table = stock_sector_table
+    sector_table = st.session_state.get("sector_strength_table", pd.DataFrame())
+    stock_sector_table = st.session_state.get("stock_sector_table", pd.DataFrame())
+    if not sector_table.empty:
+        st.dataframe(sector_table.round(2), use_container_width=True, hide_index=True)
+        st.download_button("Download sector strength CSV", sector_table.to_csv(index=False).encode("utf-8"), "sector_strength.csv", "text/csv")
+        st.markdown("#### Stock-wise sector mapping and returns")
+        st.dataframe(stock_sector_table.round(2), use_container_width=True, hide_index=True)
+    else:
+        st.info("Calculate sector strength to view the ranking. Sector classification depends on provider profile availability.")
 
 # ----------------------------- RISK CALCULATOR --------------------
 with tab_risk:
@@ -929,33 +1069,32 @@ with tab_guide:
     st.subheader("Feature coverage and operating notes")
     st.markdown("""
 **Implemented in this version**
-- NSE Nifty 50/100/200/500 constituent scanner and user watchlists.
-- NSE/BSE ticker selection through Yahoo Finance symbols (`.NS` / `.BO`).
-- Swing daily and Intraday 15-minute analysis.
-- EMA 20/50/200, RSI 14, MACD, ATR, previous-20-candle volume comparison and breakout.
-- VWAP, Supertrend, ADX, Bollinger Bands, rolling support/resistance and Fibonacci reference levels.
-- Rule-based technical score, broad-market filter and daily trend confirmation for intraday signals.
-- Entry reference, ATR/support-based stop, Target 1 at 1:2 and Target 2 at 1:3.
-- Google News RSS headlines and a transparent keyword-based sentiment indicator.
-- Optional Gemini chart-image + headline + indicator analysis.
-- Telegram alert with chart image.
-- Risk calculator constrained by both risk budget and available capital.
-- Historical daily backtest and downloadable results.
-- Manual trading journal and CSV export.
+- NSE Nifty 50/100/200/500 scanner, watchlists, Swing and Intraday technical analysis.
+- EMA, RSI, MACD, ATR, VWAP, Supertrend, ADX, Bollinger, support/resistance and Fibonacci.
+- Rule-based score, broad-market filter, entry/SL/T1/T2, position sizing, backtest and journal.
+- Google News headlines, keyword sentiment, Gemini chart/news analysis and Telegram alerts.
+- **Fundamental Analysis:** ROE, profit margin, revenue/earnings growth, debt/equity, current ratio, P/E, P/B, dividend yield and market cap snapshot. Provider fields may be unavailable or stale; score is a screening aid, not valuation advice.
+- **Sector Strength:** average 1-month/3-month returns and positive-stock breadth by provider sector classification for a configurable sample of the selected universe. It is not a substitute for official NSE sector-index data.
 
-**Not implemented / external integration required**
-- Zerodha Kite Connect live feed, account holdings, order placement or portfolio sync.
-- WhatsApp alerts (Telegram is implemented).
-- Fully trained NLP news sentiment; current sentiment is a simple keyword count and may misclassify context.
-- Institutional-grade backtest with survivorship-bias-free constituents, corporate-action validation, slippage, brokerage, taxes, partial fills and walk-forward testing.
-- Fully reliable exchange-live intraday feed. Yahoo intraday data is not guaranteed real time.
-- Auto-trading / auto-execution. This app deliberately does not place orders.
+**Market data source: important distinction**
+- Current default connector is Yahoo Finance via `yfinance`. It is suitable for research/prototyping, but data can be delayed, incomplete, rate-limited or unavailable. It is not guaranteed exchange-live data and should not be used for live order decisions.
+- For broker-authenticated real-time data, select a broker API and obtain its API access/subscription: **Zerodha Kite Connect** provides WebSocket quotes; **Upstox Market Data Feed V3** provides real-time WebSocket updates; **DhanHQ** provides live WebSocket feeds and historical/intraday APIs. Confirm current plan, exchange segment permissions, market-data terms, rate limits and charges with the provider before implementation.
+- For direct exchange-grade feeds, NSE Data & Analytics offers paid real-time products (Level 1/2/3/tick-by-tick) and delayed snapshot products. This is a commercial data-vendor route, not a free public API.
+- Broker live-feed adapters, OAuth/login token renewal and live candle aggregation are **not connected in this build**. API keys alone are not enough; secure login/token flow and provider instrument-token mapping are also required. Do not put API secrets in source code or share them.
 
-**Important calculation notes**
-- VWAP is session-reset for intraday bars. For daily bars it is a typical-price/volume cumulative proxy, not exchange tick VWAP.
-- Support/resistance and Fibonacci levels are mechanical lookback references, not guaranteed price barriers.
-- Backtest is a simple educational simulation, not a validated strategy.
-- Scores are normalized rule-based points, not probabilities of profit.
+**Still not implemented / further engineering required**
+- Broker API live-feed integration (Kite/Upstox/Dhan), token renewal, tick-to-OHLC candle builder, exchange timestamps and stale-feed guard.
+- Broker holdings/positions/portfolio sync and order placement. This application deliberately does not place orders.
+- WhatsApp alerts; Telegram is implemented.
+- Trained NLP sentiment; current headline sentiment is keyword-based.
+- Institutional-grade backtesting with costs, slippage, corporate actions, survivorship-bias-free constituents and walk-forward validation.
+
+**Calculation and data limitations**
+- Yahoo Finance company fundamentals can be missing, stale or inconsistently reported. Check annual reports, exchange filings and audited financial statements before relying on them.
+- Daily VWAP is a typical-price/volume proxy; intraday VWAP is session-reset.
+- Sector strength is computed from the sampled universe; if only 40 stocks are selected, the result may not represent the full sector.
+- Backtest excludes brokerage, STT, GST, exchange charges, slippage and market impact. Historical results do not predict future returns.
+- AI score is not probability of profit. Verify signals independently and paper trade before considering real capital.
 """)
     st.markdown("### API configuration")
     st.code(
@@ -965,14 +1104,23 @@ with tab_guide:
         "TELEGRAM_CHAT_ID=your_telegram_chat_id",
         language="bash",
     )
-    st.markdown("### Install dependencies")
+    st.markdown("### Windows installation (recommended)")
     st.code(
-        "pip install streamlit yfinance pandas numpy plotly requests python-dotenv "
-        "google-genai matplotlib pillow",
-        language="bash",
+        "# Open Command Prompt in the MarketPilot_V2 folder\n"
+        "py -3.11 -m venv .venv\n"
+        r".venv\Scripts\activate" + "\n"
+        "python -m pip install --upgrade pip\n"
+        "pip install -r requirements.txt\n"
+        "copy .env.example .env\n"
+        "streamlit run app.py",
+        language="bat",
     )
+    st.markdown("### If Python / pip is not recognized")
+    st.write("Install Python 3.11 or 3.12 from python.org and enable **Add Python to PATH** during installation. Close and reopen Command Prompt, then run `py --version` and `py -m pip --version`.")
+    st.markdown("### Verify installation")
+    st.code("python -m pip show streamlit yfinance\npython -c \"import streamlit, yfinance, pandas; print('Dependencies OK')\"\nstreamlit run app.py", language="bash")
     st.markdown("### Run")
-    st.code("streamlit run app.py", language="bash")
+    st.write("Browserમાં Streamlit URL (સામાન્ય રીતે `http://localhost:8501`) ખૂલશે. `.env` ફાઇલમાં Gemini અને Telegram credentials optional છે; શેર વિશ્લેષણ માટે Yahoo Finance connectorને API key જરૂરી નથી.")
 
 st.divider()
 st.caption(f"MarketPilot V2 · NSE + BSE · Generated {datetime.now().strftime('%d %b %Y %H:%M')} · No broker execution")
