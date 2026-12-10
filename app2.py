@@ -27,7 +27,7 @@ JOURNAL_FILE = APP_DIR / "trading_journal.csv"
 load_dotenv(APP_DIR / ".env")
 
 st.set_page_config(
-    page_title="MarketPilot V3 | Integrated Equity Research Analyzer",
+    page_title="MarketPilot V4 | All-in-One Stock Ranking",
     page_icon="📈",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -925,6 +925,66 @@ def integrated_score_v3(technical, fundamental, news, sector):
 
 
 
+# ----------------------- V4 MASTER RANKING -----------------------
+def master_ai_consistency(technical, fundamental, news, sector):
+    """Transparent rule-based consistency/risk score; not a generative AI prediction."""
+    score, notes = 5.0, []
+    ts = float(technical.get("Score") or 0)
+    fs = fundamental.get("Score")
+    ns = news.get("Score")
+    ss = sector.get("Score")
+    if ts >= 7: score += 1.5; notes.append("Technical momentum supportive")
+    elif ts < 4: score -= 1.5; notes.append("Weak technical structure")
+    if fs is not None:
+        if fs >= 6: score += 1.0; notes.append("Fundamental quality supportive")
+        elif fs < 4: score -= 1.0; notes.append("Fundamental weakness")
+    if ns is not None:
+        if ns >= 6: score += 1.0; notes.append("News tone positive")
+        elif ns < 4: score -= 1.0; notes.append("Negative/weak news tone")
+    if ss is not None:
+        if ss >= 6: score += .75; notes.append("Sector trend supportive")
+        elif ss < 4: score -= .75; notes.append("Sector underperformance")
+    if technical.get("Signal") != "BUY SETUP" and ts >= 8:
+        score -= .5; notes.append("Technical score lacks confirmed BUY SETUP trigger")
+    if fundamental.get("Coverage", 0) < 60:
+        score -= .5; notes.append("Fundamental data coverage limited")
+    if not news.get("Available"):
+        score -= .5; notes.append("News evidence unavailable")
+    return {"Score": round(float(np.clip(score, 0, 10)), 1), "Notes": notes or ["No major cross-factor conflict detected"]}
+
+
+def master_recommendation(score, coverage, technical, fundamental, news, sector, holding=False):
+    if score is None or coverage < 70:
+        return "HOLD – DATA INCOMPLETE" if holding else "AVOID – DATA INCOMPLETE"
+    if holding and (score < 30 or (technical.get("Score", 10) < 3 and (fundamental.get("Score") or 10) < 4)):
+        return "EXIT REVIEW"
+    if score >= 80 and technical.get("Signal") == "BUY SETUP" and (fundamental.get("Score") or 0) >= 6 and fundamental.get("Coverage", 0) >= 60 and (news.get("Confidence") or 0) >= 45 and (sector.get("Score") or 0) >= 5:
+        return "STRONG BUY"
+    if score >= 65: return "BUY WATCH"
+    if score >= 45: return "HOLD"
+    return "AVOID"
+
+
+def master_score_v4(technical, fundamental, news, sector, holding=False):
+    # Weights: Technical 30, Fundamental 25, News 20, Sector 15, AI consistency/risk 10.
+    ai = master_ai_consistency(technical, fundamental, news, sector)
+    parts = [
+        ("Technical", technical.get("Score"), 30, 100),
+        ("Fundamental", fundamental.get("Score"), 25, fundamental.get("Coverage", 0)),
+        ("News", news.get("Score"), 20, 100 if news.get("Available") else 0),
+        ("Sector", sector.get("Score"), 15, 100 if sector.get("Available") else 0),
+        ("AI consistency", ai.get("Score"), 10, 100),
+    ]
+    usable = [(n, float(v), w * float(np.clip(c or 0, 0, 100))/100, w, c) for n,v,w,c in parts if v is not None and pd.notna(v)]
+    eff = sum(x[2] for x in usable)
+    total = sum((x[1]/10)*x[2] for x in usable)
+    score = round(total/eff*100, 1) if eff else None
+    coverage = round(eff, 1)
+    action = master_recommendation(score, coverage, technical, fundamental, news, sector, holding)
+    return {"Score":score, "Coverage":coverage, "Action":action, "AI":ai,
+            "Components": {n: round(v,1) for n,v,_,_,_ in usable}}
+
+
 # ----------------------------- CHART / AI -------------------------
 def make_chart_image(result) -> Image.Image:
     """Create an OHLC candlestick image for Gemini (not just a close-price line)."""
@@ -1236,8 +1296,8 @@ scan_clicked = st.sidebar.button("▶ Run scanner", type="primary", disabled=not
 st.markdown("""
 <div class="hero">
  <div class="hero-kicker">Market research · Technical analysis · Risk planning</div>
- <div class="hero-title">MarketPilot V3 / Integrated AI Equity Analyzer</div>
- <div class="hero-sub">NSE + BSE scanner · multi-indicator analysis · news · Gemini chart reading · alerts · backtesting</div>
+ <div class="hero-title">MarketPilot V4 / All-in-One Stock Ranking & Recommendation Report</div>
+ <div class="hero-sub">NSE + BSE · unified 100-point ranking · technical + fundamental + news + sector + AI consistency</div>
 </div>
 """, unsafe_allow_html=True)
 st.warning(
@@ -1245,8 +1305,8 @@ st.warning(
     "દરેક શેરનું Last Candle Time અને Data Status તપાસો. AI score નફાની probability નથી."
 )
 
-tab_scan, tab_single, tab_v3, tab_sector, tab_risk, tab_backtest, tab_journal, tab_guide = st.tabs([
-    "📊 Market Scanner", "🔎 Single Stock + AI", "🧠 V3 Integrated Analysis", "🏭 Sector Strength",
+tab_scan, tab_single, tab_v3, tab_master, tab_sector, tab_risk, tab_backtest, tab_journal, tab_guide = st.tabs([
+    "📊 Market Scanner", "🔎 Single Stock + AI", "🧠 V3 Integrated Analysis", "🏆 V4 Master Report", "🏭 Sector Strength",
     "🧮 Risk Calculator", "🧪 Backtesting", "📒 Trading Journal", "ℹ️ Guide & Setup",
 ])
 
@@ -1574,6 +1634,79 @@ with tab_v3:
             st.markdown("### Integrated Gujarati AI research report")
             st.markdown(st.session_state.v3_report)
 
+# ----------------------------- V4 MASTER REPORT -------------------
+with tab_master:
+    st.subheader("MarketPilot V4 – All-in-One Stock Ranking & Recommendation Report")
+    st.caption("એક જ કોમન સ્કોર: Technical 30 + Fundamental 25 + News 20 + Sector 15 + AI consistency/risk 10 = 100")
+    st.info("પ્રથમ Market Scannerમાં પસંદ કરેલા universeના તમામ શેર scan કરો. ત્યારબાદ અહીં top technical candidatesનું Fundamental, News અને Sector enrichment થશે. Gemini call દરેક શેર માટે આપમેળે ચલાવવામાં આવતી નથી; AI component પારદર્શક rule-based cross-factor consistency છે.")
+    prior_master_scan = st.session_state.get("scan_results", [])
+    if not prior_master_scan:
+        st.warning("Master Report બનાવવા પહેલાં Market Scanner tabમાં Run scanner ચલાવો.")
+    else:
+        mc1, mc2, mc3 = st.columns(3)
+        mc1.metric("Technical scan universe", len(prior_master_scan))
+        mc2.metric("Mode", mode)
+        mc3.metric("Exchange", exchange)
+        enrich_limit = st.select_slider("Fundamental + News + Sector માટે કેટલા stocksનું વિગતવાર enrichment કરવું?", options=[5,10,20,30,50], value=10)
+        holding_symbols = st.text_input("હાલમાં portfolioમાં ધરાવતા શેર (comma separated; optional)", "", help="આ શેર માટે જ Exit Review label લાગુ થઈ શકે છે. બાકી શેરો માટે Avoid label રહેશે.")
+        use_gemini_master = st.checkbox("Shortlisted stocks માટે Gemini news analysis વાપરો (API quota લાગશે)", value=False, key="v4_master_gemini")
+        if st.button("🏆 Generate V4 Master Ranking Report", type="primary", key="v4_master_run"):
+            top_technical = sorted(prior_master_scan, key=lambda x: x.get("Score",0), reverse=True)[:enrich_limit]
+            holdings = {x.strip().upper() for x in holding_symbols.replace(";",",").split(",") if x.strip()}
+            rows, detail = [], {}
+            prog = st.progress(0.0, text="Preparing integrated stock report…")
+            for ix, tech_row in enumerate(top_technical):
+                sym = tech_row["Symbol"]
+                prog.progress((ix+1)/len(top_technical), text=f"Enriching {sym} ({ix+1}/{len(top_technical)})")
+                fund = fundamental_assessment_v3(tech_row["Ticker"])
+                company = fund.get("Profile",{}).get("shortName",sym)
+                headlines = fetch_comprehensive_news(sym, company, 24)
+                news_eval = gemini_news_assessment(sym, company, headlines) if use_gemini_master else rule_news_assessment(headlines)
+                sec = sector_assessment_for_stock(tech_row["Ticker"], fund.get("Profile",{}).get("sector", ""), exchange)
+                scorecard = master_score_v4(tech_row, fund, news_eval, sec, holding=sym in holdings)
+                rows.append({"Rank":0, "Symbol":sym, "Price":tech_row.get("Price"),
+                    "Technical /10":tech_row.get("Score"), "Fundamental /10":fund.get("Score"),
+                    "Fundamental Coverage %":fund.get("Coverage"), "News /10":news_eval.get("Score"),
+                    "News Sentiment":news_eval.get("Label"), "News Confidence %":news_eval.get("Confidence"),
+                    "Sector":sec.get("Sector"), "Sector /10":sec.get("Score"),
+                    "AI Consistency /10":scorecard["AI"]["Score"], "Common Score /100":scorecard["Score"],
+                    "Data Coverage %":scorecard["Coverage"], "Recommendation":scorecard["Action"],
+                    "Entry":tech_row.get("Entry"), "Stop Loss":tech_row.get("Stop Loss"),
+                    "Target 1":tech_row.get("Target 1"), "Target 2":tech_row.get("Target 2"),
+                    "Risk Reward":tech_row.get("Risk Reward"), "Last Candle":tech_row.get("Last Candle"),
+                    "Data Status":tech_row.get("Data Status"), "Headlines":len(headlines)})
+                detail[sym] = {"AI Notes":scorecard["AI"]["Notes"], "News Summary":news_eval.get("Summary",""),
+                               "Fundamental Notes":fund.get("Notes",[]), "Sector Method":sec.get("Method","N/A")}
+            prog.empty()
+            master_df = pd.DataFrame(rows)
+            if not master_df.empty:
+                master_df = master_df.sort_values("Common Score /100", ascending=False, na_position="last").reset_index(drop=True)
+                master_df["Rank"] = np.arange(1,len(master_df)+1)
+            st.session_state.v4_master_df = master_df
+            st.session_state.v4_master_detail = detail
+        master_df = st.session_state.get("v4_master_df", pd.DataFrame())
+        if not master_df.empty:
+            st.markdown("#### Recommendation summary")
+            k1,k2,k3,k4,k5 = st.columns(5)
+            for col, label in zip([k1,k2,k3,k4,k5],["STRONG BUY","BUY WATCH","HOLD","AVOID","EXIT REVIEW"]):
+                col.metric(label, int(master_df["Recommendation"].str.startswith(label).sum()))
+            st.dataframe(master_df, use_container_width=True, hide_index=True)
+            csv_data = master_df.to_csv(index=False).encode("utf-8-sig")
+            st.download_button("Download Master Report (CSV)", csv_data, file_name=f"MarketPilot_V4_Master_{exchange}_{mode}.csv", mime="text/csv")
+            try:
+                xbuf = io.BytesIO()
+                with pd.ExcelWriter(xbuf, engine="openpyxl") as writer:
+                    master_df.to_excel(writer, sheet_name="Master Ranking", index=False)
+                    pd.DataFrame([{"Symbol":k, **{"; ".join(v) if isinstance(v,list) else k2: ("; ".join(v) if isinstance(v,list) else v) for k2,v in d.items()}} for k,d in st.session_state.get("v4_master_detail",{}).items()]).to_excel(writer, sheet_name="Research Notes", index=False)
+                st.download_button("Download Master Report (Excel)", xbuf.getvalue(), file_name=f"MarketPilot_V4_Master_{exchange}_{mode}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            except Exception as export_exc:
+                st.caption(f"Excel export unavailable: {export_exc}")
+            for _, rr in master_df.iterrows():
+                sym = rr["Symbol"]
+                with st.expander(f"#{int(rr['Rank'])} {sym} · {rr['Recommendation']} · {rr['Common Score /100']}/100"):
+                    st.write(st.session_state.get("v4_master_detail",{}).get(sym,{}))
+            st.caption("Score એ ઉપલબ્ધ componentનું weighted normalized score છે; Coverage બતાવે છે કે કુલ 100માંથી કેટલું weighted evidence ઉપલબ્ધ હતું. Coverage 70%થી ઓછું હોય તો BUY label રોકાય છે. EXIT REVIEW ફક્ત portfolioમાં ધરાવતા શેર માટે છે; અન્ય શેર માટે AVOID. Entry/SL/Targets ટેક્નિકલ અંદાજ છે, order instruction નથી.")
+
 # ----------------------------- SECTOR STRENGTH --------------------
 with tab_sector:
     st.subheader("Sector strength and relative momentum")
@@ -1692,16 +1825,17 @@ with tab_journal:
 
 # ----------------------------- GUIDE ------------------------------
 with tab_guide:
-    st.subheader("MarketPilot V3 – Feature coverage and operating notes")
+    st.subheader("MarketPilot V4 – Feature coverage and operating notes")
     st.markdown("""
-**Implemented in MarketPilot V3**
+**Implemented in MarketPilot V4**
 - NSE Nifty 50/100/200/500 scanner, watchlists, Swing and Intraday technical analysis.
 - EMA, RSI, MACD, ATR, VWAP, Supertrend, ADX, Bollinger, support/resistance and Fibonacci.
 - Rule-based score, broad-market filter, entry/SL/T1/T2, position sizing, backtest and journal.
 - Google News headlines, keyword sentiment, Gemini chart/news analysis and Telegram alerts.
 - **Fundamental Analysis:** ROE, profit margin, revenue/earnings growth, debt/equity, current ratio, P/E, P/B, dividend yield and market cap snapshot. Provider fields may be unavailable or stale; score is a screening aid, not valuation advice.
 - **Sector Strength:** provider-sector returns and mapped sector-index proxy where available; stock relative strength vs broad index fallback.
-- **Integrated V3 score:** Technical 35%, Fundamental 30%, News 20%, Sector 15%; coverage threshold blocks strong BUY classification when critical inputs are missing.
+- **Integrated V3 score:** Technical 35%, Fundamental 30%, News 20%, Sector 15%.
+- **V4 Master Report:** Technical 30%, Fundamental 25%, News 20%, Sector 15%, AI consistency/risk 10%; produces one 100-point ranking and Strong Buy / Buy Watch / Hold / Avoid / Exit Review labels.
 - **Fundamentals V3:** latest available provider financial statements, revenue/profit growth where periods are available, ROE, estimated ROCE, margins, debt, current ratio, estimated interest coverage, free cash flow, EPS and valuation fields.
 - **News V3:** multi-query Google News RSS headlines/snippets (up to 90-day search scope), company/NSE/BSE-focused queries, deduplication, source/date display, per-headline Gemini classification (when configured) and keyword fallback. This is not literally every news item and does not mean full article text was read.
 - **Official filing links:** NSE corporate announcements/results and BSE announcements are provided for human verification; no undocumented exchange endpoints are scraped.
@@ -1757,4 +1891,4 @@ with tab_guide:
     st.write("Browserમાં Streamlit URL (સામાન્ય રીતે `http://localhost:8501`) ખૂલશે. `.env` ફાઇલમાં Gemini અને Telegram credentials optional છે; શેર વિશ્લેષણ માટે Yahoo Finance connectorને API key જરૂરી નથી.")
 
 st.divider()
-st.caption(f"MarketPilot V3 · NSE + BSE · Generated {datetime.now().strftime('%d %b %Y %H:%M')} · No broker execution")
+st.caption(f"MarketPilot V4 · NSE + BSE · Generated {datetime.now().strftime('%d %b %Y %H:%M')} · No broker execution")
