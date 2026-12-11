@@ -739,48 +739,42 @@ def fundamental_assessment_v3(ticker: str):
         "Cash and equivalents (statement)": stmt.get("Cash"),
         "Promoter holding": None, "Pledged shares": None,
     }
-    
-    # Weighted fundamental score out of 10.
+    # Weighted fundamental score out of 10. Missing data is excluded from denominator and lowers coverage.
     checks = []
 
+    def valid_number(value):
+        try:
+            return value is not None and pd.notna(value) and np.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+
     def add_check(name, value, weight, points):
-        if value is not None and pd.notna(value) and np.isfinite(float(value)):
+        if valid_number(value):
             checks.append((name, float(value), float(weight), float(points)))
 
-    def safe_points(value, high, medium, high_points, medium_points):
-        if value is None or pd.isna(value):
-            return 0
-        value = float(value)
-        if not np.isfinite(value):
-            return 0
-        return high_points if value >= high else medium_points if value >= medium else 0
+    def tier_points(value, high, medium, high_points, medium_points):
+        if not valid_number(value):
+            return 0.0
+        number = float(value)
+        return high_points if number >= high else medium_points if number >= medium else 0.0
 
-    add_check("ROE", roe, 1.5, safe_points(roe, .15, .08, 1.5, .75))
-    add_check("ROCE", roce, 1.5, safe_points(roce, .15, .08, 1.5, .75))
-    add_check("Profit margin", margin, 1.0, safe_points(margin, .12, 0, 1.0, .5))
-    add_check("Revenue growth", rev_growth, 1.0, safe_points(rev_growth, .10, 0, 1.0, .5))
-    add_check("Profit growth", profit_growth, 1.0, safe_points(profit_growth, .10, 0, 1.0, .5))
-
+    add_check("ROE", roe, 1.5, tier_points(roe, .15, .08, 1.5, .75))
+    add_check("ROCE", roce, 1.5, tier_points(roce, .15, .08, 1.5, .75))
+    add_check("Profit margin", margin, 1.0, tier_points(margin, .12, 0, 1.0, .5))
+    add_check("Revenue growth", rev_growth, 1.0, tier_points(rev_growth, .10, 0, 1.0, .5))
+    add_check("Profit growth", profit_growth, 1.0, tier_points(profit_growth, .10, 0, 1.0, .5))
     if not is_financial:
-        if debt_equity is not None and pd.notna(debt_equity):
-            add_check("Debt/equity", debt_equity, 1.0,
-                      1.0 if float(debt_equity) <= 50 else .5 if float(debt_equity) <= 100 else 0)
-        if current_ratio is not None and pd.notna(current_ratio):
-            add_check("Current ratio", current_ratio, .75,
-                      .75 if float(current_ratio) >= 1.5 else .375 if float(current_ratio) >= 1 else 0)
-        if interest_cover is not None and pd.notna(interest_cover):
-            add_check("Interest coverage", interest_cover, .75,
-                      .75 if float(interest_cover) >= 3 else .375 if float(interest_cover) >= 1.5 else 0)
-
-    if fcf is not None and pd.notna(fcf):
+        if valid_number(debt_equity):
+            value = float(debt_equity)
+            add_check("Debt/equity", debt_equity, 1.0, 1.0 if value <= 50 else .5 if value <= 100 else 0)
+        if valid_number(current_ratio):
+            value = float(current_ratio)
+            add_check("Current ratio", current_ratio, .75, .75 if value >= 1.5 else .375 if value >= 1 else 0)
+        if valid_number(interest_cover):
+            value = float(interest_cover)
+            add_check("Interest coverage", interest_cover, .75, .75 if value >= 3 else .375 if value >= 1.5 else 0)
+    if valid_number(fcf):
         add_check("Free cash flow", fcf, .75, .75 if float(fcf) > 0 else 0)
-
-    denom = sum(x[2] for x in checks)
-    points = sum(x[3] for x in checks)
-    score = round(points / denom * 10, 1) if denom else None
-    coverage = round(denom / (9.25 if not is_financial else 6.75) * 100, 1)
-    rating = "Strong" if score is not None and score >= 7.5 else "Moderate" if score is not None and score >= 5 else "Weak / Review" if score is not None else "Unavailable"
-
     # Valuation is displayed, not mechanically rewarded: peer comparison is required.
     denom = sum(x[2] for x in checks)
     points = sum(x[3] for x in checks)
